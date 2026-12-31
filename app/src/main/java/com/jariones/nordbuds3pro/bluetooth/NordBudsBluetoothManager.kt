@@ -22,7 +22,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -48,10 +47,16 @@ class NordBudsBluetoothManager(
 
     @Volatile
     private var socket: BluetoothSocket? = null
+
+    @Volatile
+    private var pendingSocket: BluetoothSocket? = null
+
     private var readerJob: Job? = null
     private var connectJob: Job? = null
 
     fun isBluetoothEnabled(): Boolean = adapter?.isEnabled == true
+
+    fun isConnected(): Boolean = socket?.isConnected == true
 
     fun nextSeq(): Int {
         while (true) {
@@ -114,10 +119,13 @@ class NordBudsBluetoothManager(
             }
 
             val connectedSocket = openRfcommSocketWithFallback(device)
-            if (connectedSocket == null) {
-                onDisconnected(
-                    "Não foi possível abrir o canal OPOv1. Abra o estojo ou verifique se o HeyMelody não está usando a conexão."
-                )
+            if (connectedSocket == null || !isActive) {
+                runCatching { connectedSocket?.close() }
+                if (isActive) {
+                    onDisconnected(
+                        "Não foi possível abrir o canal OPOv1. Abra o estojo ou feche o HeyMelody antes de conectar."
+                    )
+                }
                 return@launch
             }
 
@@ -127,15 +135,12 @@ class NordBudsBluetoothManager(
             } catch (_: SecurityException) {
                 address
             }
-            onConnected(name, address)
+            // Start reader BEFORE onConnected so initial 0x0500 requests are handled immediately
             startReaderLoop(connectedSocket)
+            onConnected(name, address)
         }
     }
 
-    /**
-     * Exact fallback order verified in OPPO-PROTOCOL.md §1:
-     * 079A secure -> 1107 secure -> 079A insecure -> 1107 insecure -> channel 15 reflection.
-     */
     @SuppressLint("MissingPermission")
     private suspend fun openRfcommSocketWithFallback(device: BluetoothDevice): BluetoothSocket? {
         val attempts: List<Pair<String, () -> BluetoothSocket?>> = listOf(
@@ -147,27 +152,33 @@ class NordBudsBluetoothManager(
         )
 
         for ((label, factory) in attempts) {
-            if (!scope.isActive) return null
+            if (!scope.isActive || connectJob?.isActive != true) return null
             val candidate = try {
                 factory()
             } catch (_: Throwable) {
                 null
             } ?: continue
 
-            val ok = withTimeoutOrNull(12_000L) {
-                try {
-                    candidate.connect()
-                    true
-                } catch (_: IOException) {
-                    runCatching { candidate.close() }
-                    false
-                } catch (_: SecurityException) {
-                    runCatching { candidate.close() }
-                    false
-                }
-            } ?: run {
+            pendingSocket = candidate
+            val watchdog = scope.launch {
+                delay(12_000L)
+                runCatching { candidate.close() }
+            }
+
+            val ok = try {
+                candidate.connect()
+                true
+            } catch (_: IOException) {
                 runCatching { candidate.close() }
                 false
+            } catch (_: SecurityException) {
+                runCatching { candidate.close() }
+                false
+            } finally {
+                watchdog.cancel()
+                if (pendingSocket === candidate) {
+                    pendingSocket = null
+                }
             }
 
             if (ok && candidate.isConnected) {
@@ -275,6 +286,8 @@ class NordBudsBluetoothManager(
     fun disconnect(silent: Boolean = false) {
         connectJob?.cancel()
         connectJob = null
+        pendingSocket?.let { runCatching { it.close() } }
+        pendingSocket = null
         readerJob?.cancel()
         readerJob = null
         val old = socket

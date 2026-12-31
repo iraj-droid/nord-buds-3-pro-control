@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jariones.nordbuds3pro.bluetooth.NordBudsBluetoothManager
+import com.jariones.nordbuds3pro.data.NordBudsPreferences
 import com.jariones.nordbuds3pro.protocol.AncMode
 import com.jariones.nordbuds3pro.protocol.BuiltInEqPreset
 import com.jariones.nordbuds3pro.protocol.CustomEqPreset
@@ -14,6 +15,7 @@ import com.jariones.nordbuds3pro.protocol.NordBudsParsers
 import com.jariones.nordbuds3pro.protocol.NordBudsProtocol
 import com.jariones.nordbuds3pro.protocol.OpoFrame
 import com.jariones.nordbuds3pro.protocol.PacketLogEntry
+import com.jariones.nordbuds3pro.protocol.PartBattery
 import com.jariones.nordbuds3pro.protocol.PersonalAncStatus
 import com.jariones.nordbuds3pro.protocol.WearState
 import kotlinx.coroutines.Job
@@ -26,7 +28,17 @@ import kotlinx.coroutines.launch
 
 class NordBudsViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val _uiState = MutableStateFlow(NordBudsUiState())
+    private val prefs = NordBudsPreferences(application)
+
+    private val _uiState = MutableStateFlow(
+        NordBudsUiState(
+            deviceName = prefs.lastDeviceName.ifBlank { "OnePlus Nord Buds 3 Pro de Jariones" },
+            deviceAddress = prefs.lastDeviceAddress,
+            ancMode = prefs.lastAncMode,
+            themePreference = prefs.themePreference,
+            dynamicColorEnabled = prefs.dynamicColorEnabled
+        )
+    )
     val uiState: StateFlow<NordBudsUiState> = _uiState.asStateFlow()
 
     private var initJob: Job? = null
@@ -36,12 +48,17 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
     private val btManager = NordBudsBluetoothManager(
         context = application,
         onConnected = { name, addr ->
+            prefs.lastDeviceName = name
+            prefs.lastDeviceAddress = addr
             _uiState.update {
                 it.copy(
                     connectionState = ConnectionState.CONNECTED,
                     isDemoMode = false,
                     deviceName = name,
                     deviceAddress = addr,
+                    gesturesLoaded = false,
+                    offeredEventCodes = emptyList(),
+                    supportedBitmapBits = emptySet(),
                     statusMessage = "Conectado a $name"
                 )
             }
@@ -49,14 +66,14 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
         },
         onDisconnected = { reason ->
             initJob?.cancel()
+            fitTimeoutJob?.cancel()
+            personalAncTimeoutJob?.cancel()
             _uiState.update { state ->
                 if (state.isDemoMode) {
                     state
                 } else {
-                    state.copy(
+                    clearLiveTelemetry(state).copy(
                         connectionState = ConnectionState.DISCONNECTED,
-                        findEarbudsRinging = false,
-                        fitTestRunning = false,
                         statusMessage = reason ?: state.statusMessage
                     )
                 }
@@ -66,13 +83,28 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
         onPacketLogged = { dir, summary, hex -> appendLog(dir, summary, hex) }
     )
 
+    private fun clearLiveTelemetry(state: NordBudsUiState): NordBudsUiState = state.copy(
+        firmwareVersion = "—",
+        supportedBitmapBits = emptySet(),
+        offeredEventCodes = emptyList(),
+        leftBud = PartBattery(),
+        rightBud = PartBattery(),
+        chargingCase = PartBattery(),
+        dualDevices = emptyList(),
+        gesturesLoaded = false,
+        findEarbudsRinging = false,
+        fitTestRunning = false,
+        personalAncStatus = PersonalAncStatus.IDLE
+    )
+
     fun onPermissionStatusChanged(granted: Boolean) {
         val enabled = btManager.isBluetoothEnabled()
         val devices = if (granted && enabled) btManager.listPairedDevices() else emptyList()
         _uiState.update { state ->
-            val autoTarget = devices.firstOrNull {
-                it.name.contains("Nord Buds 3 Pro", ignoreCase = true)
-            } ?: devices.firstOrNull { it.isLikelyNordBuds }
+            val saved = devices.firstOrNull { it.address.equals(prefs.lastDeviceAddress, ignoreCase = true) }
+            val autoTarget = saved
+                ?: devices.firstOrNull { it.name.contains("Nord Buds 3 Pro", ignoreCase = true) }
+                ?: devices.firstOrNull { it.isLikelyNordBuds }
 
             state.copy(
                 hasBluetoothPermission = granted,
@@ -84,6 +116,47 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun onBluetoothAdapterStateChanged(enabled: Boolean) {
+        if (!enabled && !_uiState.value.isDemoMode) {
+            btManager.disconnect(silent = true)
+            _uiState.update {
+                clearLiveTelemetry(it).copy(
+                    bluetoothEnabled = false,
+                    connectionState = ConnectionState.DISCONNECTED,
+                    pairedDevices = emptyList(),
+                    statusMessage = "Bluetooth desativado."
+                )
+            }
+        } else {
+            refreshPairedDevices()
+        }
+    }
+
+    fun onAclDeviceConnected(address: String) {
+        val state = _uiState.value
+        if (state.isDemoMode || state.connectionState != ConnectionState.DISCONNECTED) return
+        val knownTarget = state.deviceAddress.equals(address, ignoreCase = true) ||
+            state.pairedDevices.any { it.address.equals(address, ignoreCase = true) && it.isLikelyNordBuds }
+        if (knownTarget && state.hasBluetoothPermission) {
+            refreshPairedDevices()
+            val item = _uiState.value.pairedDevices.firstOrNull { it.address.equals(address, ignoreCase = true) }
+            if (item != null) connectToDevice(item)
+        }
+    }
+
+    fun onAclDeviceDisconnected(address: String) {
+        val state = _uiState.value
+        if (!state.isDemoMode && state.deviceAddress.equals(address, ignoreCase = true)) {
+            btManager.disconnect(silent = true)
+            _uiState.update {
+                clearLiveTelemetry(it).copy(
+                    connectionState = ConnectionState.DISCONNECTED,
+                    statusMessage = "Fones desconectados do aparelho."
+                )
+            }
+        }
+    }
+
     fun refreshPairedDevices() {
         val granted = _uiState.value.hasBluetoothPermission
         val enabled = btManager.isBluetoothEnabled()
@@ -92,8 +165,10 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun connectToDevice(item: PairedBluetoothItem) {
+        prefs.lastDeviceAddress = item.address
+        prefs.lastDeviceName = item.name
         _uiState.update {
-            it.copy(
+            clearLiveTelemetry(it).copy(
                 isDemoMode = false,
                 connectionState = ConnectionState.CONNECTING,
                 deviceName = item.name,
@@ -125,13 +200,13 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
 
     fun disconnect() {
         initJob?.cancel()
+        fitTimeoutJob?.cancel()
+        personalAncTimeoutJob?.cancel()
         btManager.disconnect()
         _uiState.update {
-            it.copy(
+            clearLiveTelemetry(it).copy(
                 connectionState = ConnectionState.DISCONNECTED,
                 isDemoMode = false,
-                findEarbudsRinging = false,
-                fitTestRunning = false,
                 statusMessage = "Desconectado"
             )
         }
@@ -150,11 +225,12 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
                 dynamicColorEnabled = prevDyn,
                 hasBluetoothPermission = prevPerm,
                 pairedDevices = prevPaired,
+                gesturesLoaded = true,
                 statusMessage = "Modo Demonstração ativo — todas as opções liberadas para teste"
             )
         } else {
             _uiState.update {
-                it.copy(
+                clearLiveTelemetry(it).copy(
                     isDemoMode = false,
                     connectionState = ConnectionState.DISCONNECTED,
                     statusMessage = "Modo Demonstração desativado"
@@ -163,9 +239,6 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /**
-     * Exact OPOv1 initialization sequence paced at 180ms after a 300ms link settle delay.
-     */
     private fun runInitSequence() {
         initJob?.cancel()
         initJob = viewModelScope.launch {
@@ -173,8 +246,14 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
             sendStep(NordBudsProtocol.buildHandshake(btManager.nextSeq()), "Handshake")
             sendStep(NordBudsProtocol.buildProductIdQuery(btManager.nextSeq()), "Product ID")
             sendStep(NordBudsProtocol.buildEventsQuery(btManager.nextSeq()), "Offered Events")
-            // Allow 0x8200 to arrive so we subscribe only to offered events
-            delay(250)
+
+            // Poll briefly for 0x8200 reply before subscribing
+            var waited = 0
+            while (_uiState.value.offeredEventCodes.isEmpty() && waited < 600) {
+                delay(50)
+                waited += 50
+            }
+
             val offered = _uiState.value.offeredEventCodes
             val desired = listOf(
                 NordBudsProtocol.EVENT_BATTERY,
@@ -189,11 +268,22 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
             } else {
                 listOf(NordBudsProtocol.EVENT_BATTERY, NordBudsProtocol.EVENT_WEARING)
             }
+            val bitmap = _uiState.value.supportedBitmapBits
+            val supportsBatchSub = bitmap.isEmpty() || (22 in bitmap)
             if (toSubscribe.isNotEmpty()) {
-                sendStep(
-                    NordBudsProtocol.buildSubscribeEvents(btManager.nextSeq(), toSubscribe),
-                    "Subscribe ${toSubscribe.joinToString { "%02X".format(it) }}"
-                )
+                if (supportsBatchSub) {
+                    sendStep(
+                        NordBudsProtocol.buildSubscribeEvents(btManager.nextSeq(), toSubscribe),
+                        "Subscribe ${toSubscribe.joinToString { "%02X".format(it) }}"
+                    )
+                } else {
+                    for (code in toSubscribe) {
+                        sendStep(
+                            NordBudsProtocol.buildSubscribeSingleEvent(btManager.nextSeq(), code),
+                            "Subscribe 0x%02X".format(code)
+                        )
+                    }
+                }
             }
 
             sendStep(NordBudsProtocol.buildFeaturesQuery(), "Features Query")
@@ -590,6 +680,7 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
 
     fun setBassWaveLevel(level: Int) {
         val clamped = level.coerceIn(-5, 5)
+        val wasEnabled = _uiState.value.bassWaveEnabled
         _uiState.update { it.copy(bassWaveLevel = clamped, bassWaveEnabled = true) }
         if (_uiState.value.isDemoMode) {
             appendLog("TX", "BassWave Level = $clamped", "SIMULATED 0x041B")
@@ -597,7 +688,7 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
         }
         if (_uiState.value.connectionState != ConnectionState.CONNECTED) return
         viewModelScope.launch {
-            if (!_uiState.value.bassWaveEnabled) {
+            if (!wasEnabled) {
                 btManager.sendRaw(
                     NordBudsProtocol.buildFeatureWrite(btManager.nextSeq(), NordBudsProtocol.FEAT_BASSWAVE, true),
                     "Enable BassWave"
@@ -616,7 +707,12 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
     // --- Gesture Actions ---
 
     fun updateGesture(device: Int, button: Int, action: Int, function: GestureFunction) {
-        val current = _uiState.value.gestureTable.toMutableList()
+        val state = _uiState.value
+        if (!state.canEditGestures) {
+            setStatus("Aguarde o carregamento dos gestos atuais dos fones…")
+            return
+        }
+        val current = state.gestureTable.toMutableList()
         var matched = false
         for (i in current.indices) {
             val e = current[i]
@@ -717,10 +813,12 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
     // --- UI Preferences ---
 
     fun setThemePreference(pref: ThemePreference) {
+        prefs.themePreference = pref
         _uiState.update { it.copy(themePreference = pref) }
     }
 
     fun setDynamicColorEnabled(enabled: Boolean) {
+        prefs.dynamicColorEnabled = enabled
         _uiState.update { it.copy(dynamicColorEnabled = enabled) }
     }
 
@@ -797,6 +895,14 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
+            NordBudsProtocol.CMD_FEATURE_WRITE or 0x8000 -> {
+                val status = payload.firstOrNull()?.toInt()?.and(0xFF) ?: 0
+                when (status) {
+                    0x01 -> setStatus("Este recurso não é suportado por este firmware dos fones.")
+                    0x02 -> setStatus("Os fones recusaram a alteração neste momento.")
+                }
+            }
+
             NordBudsProtocol.CMD_FEATURES_READ or 0x8000 -> {
                 applyFeaturesUpdate(NordBudsParsers.parseFeatureMap(payload, hasStatusPrefix = true))
             }
@@ -808,7 +914,7 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
             NordBudsProtocol.CMD_GESTURES_READ or 0x8000 -> {
                 val entries = NordBudsParsers.parseGestures(payload)
                 if (entries.isNotEmpty()) {
-                    _uiState.update { it.copy(gestureTable = entries) }
+                    _uiState.update { it.copy(gestureTable = entries, gesturesLoaded = true) }
                 }
             }
 
@@ -972,6 +1078,7 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
     private fun applyAncMessage(msg: NordBudsParsers.AncMessage) {
         when (msg) {
             is NordBudsParsers.AncMessage.CurrentMode -> {
+                prefs.lastAncMode = msg.mode
                 _uiState.update { it.copy(ancMode = msg.mode) }
             }
             is NordBudsParsers.AncMessage.HoldCycle -> {

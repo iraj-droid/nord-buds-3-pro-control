@@ -18,7 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.Devices
@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SpatialAudio
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -295,7 +294,7 @@ fun HomeScreen(
                                 icon = {
                                     Icon(
                                         imageVector = when (topMode) {
-                                            AncTopMode.ANC -> Icons.Rounded.VolumeOff
+                                            AncTopMode.ANC -> Icons.AutoMirrored.Rounded.VolumeOff
                                             AncTopMode.OFF -> Icons.Rounded.NoiseControlOff
                                             AncTopMode.TRANSPARENCY -> Icons.Rounded.Hearing
                                         },

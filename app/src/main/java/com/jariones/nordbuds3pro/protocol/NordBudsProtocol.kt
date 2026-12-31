@@ -229,9 +229,7 @@ object NordBudsProtocol {
      * action: 0x01 = create (id=0), 0x02 = save & select, 0x03 = delete
      */
     fun buildEqCustomWrite(seq: Int, action: Int, preset: CustomEqPreset): ByteArray {
-        val nameBytes = preset.name.toByteArray(StandardCharsets.UTF_8).let {
-            if (it.size > 20) it.copyOf(20) else it
-        }
+        val nameBytes = truncateUtf8Bytes(preset.name, maxBytes = 20)
         val out = ByteArrayOutputStream()
         out.write(action and 0xFF)
         out.write(0xFA) // min gain -6 dB
@@ -341,6 +339,19 @@ object NordBudsProtocol {
             else -> "Cmd 0x%04X".format(base)
         }
         return "$prefix$name"
+    }
+
+    fun truncateUtf8Bytes(text: String, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream(minOf(maxBytes, text.length * 2))
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val charBytes = String(Character.toChars(cp)).toByteArray(StandardCharsets.UTF_8)
+            if (out.size() + charBytes.size > maxBytes) break
+            out.write(charBytes)
+            i += Character.charCount(cp)
+        }
+        return out.toByteArray()
     }
 
     private fun minimalMaskLe(mask: Int): ByteArray {

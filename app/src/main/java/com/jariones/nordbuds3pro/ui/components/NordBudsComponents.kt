@@ -48,8 +48,8 @@ import com.jariones.nordbuds3pro.protocol.PartBattery
 @Composable
 fun SectionHeader(
     title: String,
-    subtitle: String? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
 ) {
     Column(modifier = modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
         Text(
@@ -221,8 +221,8 @@ fun FeatureSwitchCard(
     checked: Boolean,
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    badge: String? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    badge: String? = null
 ) {
     Surface(
         modifier = modifier

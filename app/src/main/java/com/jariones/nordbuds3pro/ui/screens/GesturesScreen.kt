@@ -102,8 +102,8 @@ fun GesturesScreen(
                     val singleFn = state.gestureFor(deviceCode, 0x01, 0x01)
                     GestureRowCard(
                         title = "Toque único",
-                        value = singleFn.labelPt,
-                        enabled = state.isInteractive,
+                        value = if (state.isInteractive && !state.canEditGestures) "Carregando…" else singleFn.labelPt,
+                        enabled = state.canEditGestures,
                         onClick = {
                             activePicker = GesturePickerSpec(
                                 title = "$sideName — Toque único",
@@ -119,8 +119,8 @@ fun GesturesScreen(
                     val doubleFn = state.gestureFor(deviceCode, 0x01, 0x02)
                     GestureRowCard(
                         title = "Toque duplo",
-                        value = doubleFn.labelPt,
-                        enabled = state.isInteractive,
+                        value = if (state.isInteractive && !state.canEditGestures) "Carregando…" else doubleFn.labelPt,
+                        enabled = state.canEditGestures,
                         onClick = {
                             activePicker = GesturePickerSpec(
                                 title = "$sideName — Toque duplo",
@@ -136,8 +136,8 @@ fun GesturesScreen(
                     val tripleFn = state.gestureFor(deviceCode, 0x01, 0x03)
                     GestureRowCard(
                         title = "Toque triplo",
-                        value = tripleFn.labelPt,
-                        enabled = state.isInteractive,
+                        value = if (state.isInteractive && !state.canEditGestures) "Carregando…" else tripleFn.labelPt,
+                        enabled = state.canEditGestures,
                         onClick = {
                             activePicker = GesturePickerSpec(
                                 title = "$sideName — Toque triplo",
@@ -153,8 +153,8 @@ fun GesturesScreen(
                     val longHoldFn = state.gestureFor(deviceCode, 0x01, 0x06)
                     GestureRowCard(
                         title = "Pressionar longo (3 s)",
-                        value = longHoldFn.labelPt,
-                        enabled = state.isInteractive,
+                        value = if (state.isInteractive && !state.canEditGestures) "Carregando…" else longHoldFn.labelPt,
+                        enabled = state.canEditGestures,
                         onClick = {
                             activePicker = GesturePickerSpec(
                                 title = "$sideName — Pressionar longo (3 s)",

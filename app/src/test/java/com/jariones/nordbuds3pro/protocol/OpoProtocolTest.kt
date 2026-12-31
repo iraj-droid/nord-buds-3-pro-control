@@ -146,6 +146,39 @@ class OpoProtocolTest {
         assertTrue(NordBudsParsers.parseCommandBitmap(hexBytes("00 FF 01")).contains(8))
     }
 
+    @Test
+    fun truncateUtf8BytesNeverSplitsAccentedPortugueseCharacters() {
+        val longName = "Graves & Acentuação Máxima"
+        val truncated = NordBudsProtocol.truncateUtf8Bytes(longName, maxBytes = 20)
+        assertTrue(truncated.size <= 20)
+        val decoded = String(truncated, Charsets.UTF_8)
+        assertTrue(longName.startsWith(decoded))
+        assertTrue(!decoded.contains('\uFFFD'))
+    }
+
+    @Test
+    fun reassemblerJoinsMultiSliceFrames() {
+        // Inner body: Cmd=0x8105, Seq=0x03, PayLen=0x0006, Payload="155.01"
+        val inner = byteArrayOf(
+            0x05, 0x81.toByte(), 0x03, 0x06, 0x00,
+            '1'.code.toByte(), '5'.code.toByte(), '5'.code.toByte(),
+            '.'.code.toByte(), '0'.code.toByte(), '1'.code.toByte()
+        )
+        // Split across 3 slices: Slice 01 (Fsn 0), Slice 02 (Fsn 1), Slice 03 (Fsn 2)
+        val s1 = byteArrayOf(0xAA.toByte(), (3 + 4).toByte(), 0x01, 0x00, 0x00) + inner.copyOfRange(0, 4)
+        val s2 = byteArrayOf(0xAA.toByte(), (3 + 4).toByte(), 0x02, 0x00, 0x01) + inner.copyOfRange(4, 8)
+        val s3 = byteArrayOf(0xAA.toByte(), (3 + 3).toByte(), 0x03, 0x00, 0x02) + inner.copyOfRange(8, 11)
+
+        val reassembler = OpoFrameReassembler()
+        assertTrue(reassembler.feed(s1).isEmpty())
+        assertTrue(reassembler.feed(s2).isEmpty())
+        val done = reassembler.feed(s3)
+        assertEquals(1, done.size)
+        assertEquals(0x8105, done[0].cmd)
+        assertEquals(0x03, done[0].seq)
+        assertEquals("155.01", String(done[0].payload, Charsets.UTF_8))
+    }
+
     private fun hexBytes(hex: String): ByteArray =
         hex.trim().split(Regex("\\s+")).map { it.toInt(16).toByte() }.toByteArray()
 }

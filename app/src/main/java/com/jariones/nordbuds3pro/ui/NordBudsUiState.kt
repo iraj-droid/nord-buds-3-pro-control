@@ -79,6 +79,7 @@ data class NordBudsUiState(
 
     // Gestures (raw table preserved for full-table writes)
     val gestureTable: List<GestureEntry> = defaultNordBudsGestures(),
+    val gesturesLoaded: Boolean = false,
 
     // Tools
     val findEarbudsRinging: Boolean = false,
@@ -94,6 +95,9 @@ data class NordBudsUiState(
 ) {
     val isInteractive: Boolean
         get() = connectionState == ConnectionState.CONNECTED || connectionState == ConnectionState.DEMO
+
+    val canEditGestures: Boolean
+        get() = isInteractive && (isDemoMode || gesturesLoaded)
 
     val anyBudInEar: Boolean
         get() = leftBud.wearState == WearState.IN_EAR || rightBud.wearState == WearState.IN_EAR

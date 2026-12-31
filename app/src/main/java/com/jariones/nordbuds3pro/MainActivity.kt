@@ -5,11 +5,13 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,9 +21,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
@@ -43,8 +47,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,8 +62,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jariones.nordbuds3pro.ui.NordBudsViewModel
+import com.jariones.nordbuds3pro.ui.ThemePreference
 import com.jariones.nordbuds3pro.ui.screens.GesturesScreen
 import com.jariones.nordbuds3pro.ui.screens.HomeScreen
 import com.jariones.nordbuds3pro.ui.screens.SoundScreen
@@ -72,7 +78,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            NordBudsApp()
+            NordBudsApp(
+                onDarkThemeChanged = { dark ->
+                    val style = if (dark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    }
+                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                }
+            )
         }
     }
 }
@@ -84,11 +102,24 @@ private data class NavDestination(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NordBudsApp(viewModel: NordBudsViewModel = viewModel()) {
-    val state by viewModel.uiState.collectAsState()
+private fun NordBudsApp(
+    onDarkThemeChanged: (Boolean) -> Unit,
+    viewModel: NordBudsViewModel = viewModel()
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    val isDark = when (state.themePreference) {
+        ThemePreference.SYSTEM -> isSystemInDarkTheme()
+        ThemePreference.LIGHT -> false
+        ThemePreference.DARK -> true
+    }
+    DisposableEffect(isDark) {
+        onDarkThemeChanged(isDark)
+        onDispose {}
+    }
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showDeviceSheet by remember { mutableStateOf(false) }
@@ -264,6 +295,7 @@ private fun NordBudsApp(viewModel: NordBudsViewModel = viewModel()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp)
                         .padding(bottom = 28.dp)
                 ) {
@@ -272,7 +304,7 @@ private fun NordBudsApp(viewModel: NordBudsViewModel = viewModel()) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.BluetoothSearching,
+                            imageVector = Icons.AutoMirrored.Rounded.BluetoothSearching,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary
                         )
