@@ -281,6 +281,8 @@ private fun NordBudsApp(
                         onToggleFindEarbuds = { viewModel.toggleFindEarbuds() },
                         onStartFitTest = { viewModel.startFitTest() },
                         onStopFitTest = { viewModel.stopFitTest() },
+                        onForgetDualDevices = { viewModel.forgetDualDevices(it) },
+                        onRefreshDualDevices = { viewModel.refreshDualDevices() },
                         onChangeTheme = { viewModel.setThemePreference(it) },
                         onToggleDynamicColor = { viewModel.setDynamicColorEnabled(it) },
                         onClearPacketLog = { viewModel.clearPacketLog() },

@@ -45,10 +45,12 @@ object NordBudsProtocol {
     const val CMD_ANC_WRITE = 0x0404
     const val CMD_FIT_TEST = 0x0405
     const val CMD_EQ_SELECT_BUILTIN = 0x0406
+    const val CMD_DEVICE_ACTION_040B = 0x040B
     const val CMD_PERSONAL_ANC_ACTION = 0x0412
     const val CMD_PHONE_STATE = 0x0413
     const val CMD_EQ_CUSTOM_WRITE = 0x0418
     const val CMD_BASSWAVE_WRITE = 0x041B
+    const val CMD_DEVICE_MANAGER_0429 = 0x0429
 
     // Requests & Pushes from Earbuds (0x05xx)
     const val CMD_BUDS_TIME_REQ = 0x0500
@@ -279,6 +281,29 @@ object NordBudsProtocol {
 
     fun buildDualDevicesQuery(seq: Int): ByteArray = OpoWireCodec.encode(CMD_DUAL_DEVICES, seq)
 
+    /**
+     * Device manager unpair (0x0429): payload 03 <MAC 6B written order>.
+     */
+    fun buildForgetDevice0429(seq: Int, macBytesWritten: ByteArray): ByteArray {
+        require(macBytesWritten.size == 6) { "MAC must be 6 bytes" }
+        val payload = ByteArray(7)
+        payload[0] = 0x03
+        macBytesWritten.copyInto(payload, destinationOffset = 1)
+        return OpoWireCodec.encode(CMD_DEVICE_MANAGER_0429, seq, payload)
+    }
+
+    /**
+     * Device action forget (0x040B): payload 01 <MAC 6B list order> 02.
+     */
+    fun buildForgetDevice040B(seq: Int, macBytesListOrder: ByteArray): ByteArray {
+        require(macBytesListOrder.size == 6) { "MAC must be 6 bytes" }
+        val payload = ByteArray(8)
+        payload[0] = 0x01
+        macBytesListOrder.copyInto(payload, destinationOffset = 1)
+        payload[7] = 0x02
+        return OpoWireCodec.encode(CMD_DEVICE_ACTION_040B, seq, payload)
+    }
+
     fun buildCodecQuery(seq: Int): ByteArray = OpoWireCodec.encode(CMD_CODEC_CURRENT, seq)
 
     fun buildFindEarbuds(seq: Int, ringing: Boolean): ByteArray =
@@ -324,10 +349,12 @@ object NordBudsProtocol {
             CMD_ANC_WRITE -> "ANC Write"
             CMD_FIT_TEST -> "Fit Test"
             CMD_EQ_SELECT_BUILTIN -> "EQ Select"
+            CMD_DEVICE_ACTION_040B -> "Device Action (Forget)"
             CMD_PERSONAL_ANC_ACTION -> "Personal ANC Action"
             CMD_PHONE_STATE -> "Phone State"
             CMD_EQ_CUSTOM_WRITE -> "Custom EQ Write"
             CMD_BASSWAVE_WRITE -> "BassWave Write"
+            CMD_DEVICE_MANAGER_0429 -> "Device Manager (Unpair)"
             CMD_BUDS_TIME_REQ -> "Time Sync"
             CMD_BUDS_FEATURE_PUSH -> "Feature Push"
             CMD_BUDS_EQ_PUSH -> "EQ Push"

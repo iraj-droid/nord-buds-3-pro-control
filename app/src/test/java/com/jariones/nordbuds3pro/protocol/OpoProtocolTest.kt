@@ -179,6 +179,34 @@ class OpoProtocolTest {
         assertEquals("155.01", String(done[0].payload, Charsets.UTF_8))
     }
 
+    @Test
+    fun encodeForgetDeviceCommandsMatchesMacOrdering() {
+        val dev = DualConnectedDevice(
+            mac = "AA:BB:CC:DD:EE:FF",
+            name = "Notebook",
+            connected = false,
+            isThisPhone = false,
+            isMainAudio = false,
+            isPlaying = false
+        )
+        val written = dev.macBytesWrittenOrder()!!
+        val listOrder = dev.macBytesListOrder()!!
+        assertEquals("AA BB CC DD EE FF", written.toHex())
+        assertEquals("FF EE DD CC BB AA", listOrder.toHex())
+
+        val frame0429 = OpoFrameReassembler().feed(
+            NordBudsProtocol.buildForgetDevice0429(seq = 4, macBytesWritten = written)
+        ).single()
+        assertEquals(0x0429, frame0429.cmd)
+        assertEquals("03 AA BB CC DD EE FF", frame0429.payload.toHex())
+
+        val frame040B = OpoFrameReassembler().feed(
+            NordBudsProtocol.buildForgetDevice040B(seq = 5, macBytesListOrder = listOrder)
+        ).single()
+        assertEquals(0x040B, frame040B.cmd)
+        assertEquals("01 FF EE DD CC BB AA 02", frame040B.payload.toHex())
+    }
+
     private fun hexBytes(hex: String): ByteArray =
         hex.trim().split(Regex("\\s+")).map { it.toInt(16).toByte() }.toByteArray()
 }

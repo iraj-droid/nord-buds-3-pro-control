@@ -74,6 +74,7 @@ data class NordBudsUiState(
     val gameModeEnabled: Boolean = false,
     val dualConnectionEnabled: Boolean = true,
     val dualDevices: List<DualConnectedDevice> = emptyList(),
+    val deletingDualDevices: Boolean = false,
     val spatial3dEnabled: Boolean = false,
     val hiResEnabled: Boolean = false,
 
@@ -164,7 +165,7 @@ data class NordBudsUiState(
             dualDevices = listOf(
                 DualConnectedDevice(
                     mac = "7A:41:2B:91:0C:11",
-                    name = "Celular de Jariones",
+                    name = "OPPO Find X9 Pro",
                     connected = true,
                     isThisPhone = true,
                     isMainAudio = true,
@@ -174,6 +175,14 @@ data class NordBudsUiState(
                     mac = "44:8A:5B:12:9F:30",
                     name = "Notebook",
                     connected = true,
+                    isThisPhone = false,
+                    isMainAudio = false,
+                    isPlaying = false
+                ),
+                DualConnectedDevice(
+                    mac = "1C:69:7A:04:E2:88",
+                    name = "Tablet Antigo",
+                    connected = false,
                     isThisPhone = false,
                     isMainAudio = false,
                     isPlaying = false

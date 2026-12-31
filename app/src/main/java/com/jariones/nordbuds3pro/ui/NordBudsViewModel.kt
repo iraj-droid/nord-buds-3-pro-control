@@ -8,6 +8,7 @@ import com.jariones.nordbuds3pro.data.NordBudsPreferences
 import com.jariones.nordbuds3pro.protocol.AncMode
 import com.jariones.nordbuds3pro.protocol.BuiltInEqPreset
 import com.jariones.nordbuds3pro.protocol.CustomEqPreset
+import com.jariones.nordbuds3pro.protocol.DualConnectedDevice
 import com.jariones.nordbuds3pro.protocol.FitTestResult
 import com.jariones.nordbuds3pro.protocol.GestureEntry
 import com.jariones.nordbuds3pro.protocol.GestureFunction
@@ -91,6 +92,7 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
         rightBud = PartBattery(),
         chargingCase = PartBattery(),
         dualDevices = emptyList(),
+        deletingDualDevices = false,
         gesturesLoaded = false,
         findEarbudsRinging = false,
         fitTestRunning = false,
@@ -464,6 +466,101 @@ class NordBudsViewModel(application: Application) : AndroidViewModel(application
             btManager.sendRaw(NordBudsProtocol.buildFeaturesQuery(), "Confirm Features")
             delay(150)
             btManager.sendRaw(NordBudsProtocol.buildDualDevicesQuery(btManager.nextSeq()), "Refresh Dual Devices")
+        }
+    }
+
+    fun refreshDualDevices() {
+        if (_uiState.value.isDemoMode) {
+            setStatus("Lista de dispositivos simulada atualizada.")
+            return
+        }
+        if (_uiState.value.connectionState != ConnectionState.CONNECTED) return
+        viewModelScope.launch {
+            btManager.sendRaw(NordBudsProtocol.buildDualDevicesQuery(btManager.nextSeq()), "Refresh Dual Devices")
+        }
+    }
+
+    fun forgetDualDevices(targets: List<DualConnectedDevice>) {
+        val removable = targets.filter { !it.isThisPhone }
+        if (removable.isEmpty()) {
+            setStatus("Não é possível apagar o aparelho atual conectado.")
+            return
+        }
+
+        if (_uiState.value.isDemoMode) {
+            val removeMacs = removable.map { it.mac.uppercase() }.toSet()
+            _uiState.update { state ->
+                state.copy(
+                    dualDevices = state.dualDevices.filterNot { it.mac.uppercase() in removeMacs }
+                )
+            }
+            removable.forEach { dev ->
+                appendLog("TX", "Forget Device: ${dev.name} (${dev.mac})", "SIMULATED 0x0429 / 0x040B")
+            }
+            val msg = if (removable.size == 1) {
+                "\"${removable.first().name}\" removido do registro."
+            } else {
+                "${removable.size} dispositivos removidos do registro."
+            }
+            setStatus(msg)
+            return
+        }
+
+        if (_uiState.value.connectionState != ConnectionState.CONNECTED) return
+        if (_uiState.value.deletingDualDevices) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(deletingDualDevices = true) }
+            try {
+                val hasBit59 = 59 in _uiState.value.supportedBitmapBits
+                val targetMacs = removable.map { it.mac.uppercase() }.toSet()
+
+                suspend fun sendForgetPass(devices: List<DualConnectedDevice>, use0429: Boolean) {
+                    for (dev in devices) {
+                        val frame = if (use0429) {
+                            val mac = dev.macBytesWrittenOrder() ?: continue
+                            NordBudsProtocol.buildForgetDevice0429(btManager.nextSeq(), mac)
+                        } else {
+                            val mac = dev.macBytesListOrder() ?: continue
+                            NordBudsProtocol.buildForgetDevice040B(btManager.nextSeq(), mac)
+                        }
+                        val cmdLabel = if (use0429) "0x0429" else "0x040B"
+                        btManager.sendRaw(frame, "Forget ($cmdLabel): ${dev.name}")
+                        delay(260)
+                    }
+                    btManager.sendRaw(
+                        NordBudsProtocol.buildDualDevicesQuery(btManager.nextSeq()),
+                        "Verify Dual Devices"
+                    )
+                    delay(450)
+                }
+
+                // Pass 1: use preferred command based on handshake bitmap bit 59
+                sendForgetPass(removable, use0429 = hasBit59)
+
+                // Check which targets are still present on the earbuds after read-back
+                var stillPresent = _uiState.value.dualDevices.filter { it.mac.uppercase() in targetMacs }
+                if (stillPresent.isNotEmpty()) {
+                    // Pass 2: automatically try the alternate OPOv1 unpair command
+                    sendForgetPass(stillPresent, use0429 = !hasBit59)
+                    stillPresent = _uiState.value.dualDevices.filter { it.mac.uppercase() in targetMacs }
+                }
+
+                val removedCount = removable.size - stillPresent.size
+                val feedback = when {
+                    stillPresent.isEmpty() && removedCount == 1 ->
+                        "\"${removable.first().name}\" apagado do registro dos fones."
+                    stillPresent.isEmpty() ->
+                        "$removedCount dispositivos apagados do registro dos fones."
+                    removedCount > 0 ->
+                        "$removedCount removido(s), mas ${stillPresent.size} permaneceu(ram) no fone."
+                    else ->
+                        "O firmware do fone não aceitou apagar remotamente via Bluetooth (confira o log OPOv1 ou faça reset pelo botão do estojo)."
+                }
+                setStatus(feedback)
+            } finally {
+                _uiState.update { it.copy(deletingDualDevices = false) }
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 package com.jariones.nordbuds3pro.ui.screens
 
 import android.os.Build
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -18,20 +19,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Earbuds
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -53,11 +58,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.jariones.nordbuds3pro.protocol.DualConnectedDevice
 import com.jariones.nordbuds3pro.ui.NordBudsUiState
 import com.jariones.nordbuds3pro.ui.ThemePreference
 import com.jariones.nordbuds3pro.ui.components.SectionHeader
@@ -72,12 +79,17 @@ fun ToolsAnalysisScreen(
     onToggleFindEarbuds: () -> Unit,
     onStartFitTest: () -> Unit,
     onStopFitTest: () -> Unit,
+    onForgetDualDevices: (List<DualConnectedDevice>) -> Unit,
+    onRefreshDualDevices: () -> Unit,
     onChangeTheme: (ThemePreference) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onClearPacketLog: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     var showFindWarning by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedMacs by remember { mutableStateOf(setOf<String>()) }
+    var pendingDeleteTargets by remember { mutableStateOf<List<DualConnectedDevice>>(emptyList()) }
     val clipboard = LocalClipboardManager.current
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
 
@@ -230,12 +242,55 @@ fun ToolsAnalysisScreen(
             }
         }
 
-        // 2. Dual Connection Devices List
+        // 2. Dual Connection Devices List (with individual & multi-select erase)
         item {
-            SectionHeader(
-                title = "Dispositivos na Conexão Dupla",
-                subtitle = "Lista retornada pelo comando OPOv1 0x0112"
-            )
+            val removableDevices = state.dualDevices.filter { !it.isThisPhone }
+            val validSelectedMacs = selectedMacs.intersect(removableDevices.map { it.mac }.toSet())
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionHeader(
+                    title = "Dispositivos na Conexão Dupla",
+                    subtitle = "Lista retornada pelo comando OPOv1 0x0112",
+                    modifier = Modifier.weight(1f)
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (state.deletingDualDevices) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else if (removableDevices.isNotEmpty() && state.isInteractive) {
+                        IconButton(
+                            onClick = {
+                                selectionMode = !selectionMode
+                                if (!selectionMode) selectedMacs = emptySet()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (selectionMode) Icons.Rounded.Close else Icons.Rounded.Checklist,
+                                contentDescription = if (selectionMode) "Cancelar seleção" else "Selecionar vários",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onRefreshDualDevices,
+                        enabled = state.isInteractive && !state.deletingDualDevices
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Atualizar lista de dispositivos"
+                        )
+                    }
+                }
+            }
+
             Card(
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(
@@ -248,6 +303,50 @@ fun ToolsAnalysisScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (selectionMode && removableDevices.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    selectedMacs = if (validSelectedMacs.size == removableDevices.size) {
+                                        emptySet()
+                                    } else {
+                                        removableDevices.map { it.mac }.toSet()
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    if (validSelectedMacs.size == removableDevices.size) {
+                                        "Desmarcar todos"
+                                    } else {
+                                        "Selecionar todos (${removableDevices.size})"
+                                    }
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    pendingDeleteTargets = removableDevices.filter { it.mac in validSelectedMacs }
+                                },
+                                enabled = validSelectedMacs.isNotEmpty() && !state.deletingDualDevices,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Apagar (${validSelectedMacs.size})")
+                            }
+                        }
+                    }
+
                     if (state.dualDevices.isEmpty()) {
                         Text(
                             text = "Nenhum dispositivo reportado ainda. Conecte aos fones com a Conexão Dupla ativa.",
@@ -256,9 +355,32 @@ fun ToolsAnalysisScreen(
                         )
                     } else {
                         state.dualDevices.forEach { dev ->
+                            val isSelected = dev.mac in validSelectedMacs
+                            val canDelete = !dev.isThisPhone && state.isInteractive && !state.deletingDualDevices
+
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer
+                                color = if (selectionMode && isSelected) {
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .then(
+                                        if (selectionMode && canDelete) {
+                                            Modifier.clickable {
+                                                selectedMacs = if (isSelected) {
+                                                    validSelectedMacs - dev.mac
+                                                } else {
+                                                    validSelectedMacs + dev.mac
+                                                }
+                                            }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -266,13 +388,29 @@ fun ToolsAnalysisScreen(
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Devices,
-                                        contentDescription = null,
-                                        tint = if (dev.connected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
+                                    if (selectionMode && !dev.isThisPhone) {
+                                        Checkbox(
+                                            checked = isSelected,
+                                            enabled = canDelete,
+                                            onCheckedChange = { checked ->
+                                                selectedMacs = if (checked) {
+                                                    validSelectedMacs + dev.mac
+                                                } else {
+                                                    validSelectedMacs - dev.mac
+                                                }
+                                            }
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Devices,
+                                            contentDescription = null,
+                                            tint = if (dev.connected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                    }
+
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = dev.name + if (dev.isThisPhone) " (Este aparelho)" else "",
@@ -281,12 +419,25 @@ fun ToolsAnalysisScreen(
                                         Text(
                                             text = buildString {
                                                 append(dev.mac)
-                                                append(if (dev.connected) " • Conectado" else " • Desconectado")
+                                                append(if (dev.connected) " • Conectado" else " • Anterior")
                                                 if (dev.isPlaying) append(" • Tocando")
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                    }
+
+                                    if (!selectionMode && !dev.isThisPhone) {
+                                        IconButton(
+                                            onClick = { pendingDeleteTargets = listOf(dev) },
+                                            enabled = canDelete
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Apagar ${dev.name} do fone",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -502,6 +653,48 @@ fun ToolsAnalysisScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showFindWarning = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (pendingDeleteTargets.isNotEmpty()) {
+        val targets = pendingDeleteTargets
+        val titleText = if (targets.size == 1) {
+            "Apagar dispositivo do fone?"
+        } else {
+            "Apagar ${targets.size} dispositivos do fone?"
+        }
+        val bodyText = if (targets.size == 1) {
+            "\"${targets.first().name}\" (${targets.first().mac}) será removido do registro de pareamento do OnePlus Nord Buds 3 Pro."
+        } else {
+            "Os seguintes dispositivos serão removidos do registro do fone:\n\n" +
+                targets.joinToString("\n") { "• ${it.name} (${it.mac})" }
+        }
+
+        AlertDialog(
+            onDismissRequest = { pendingDeleteTargets = emptyList() },
+            title = { Text(titleText) },
+            text = { Text(bodyText) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onForgetDualDevices(targets)
+                        pendingDeleteTargets = emptyList()
+                        selectionMode = false
+                        selectedMacs = emptySet()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Apagar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteTargets = emptyList() }) {
                     Text("Cancelar")
                 }
             }

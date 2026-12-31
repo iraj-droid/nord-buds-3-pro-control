@@ -134,7 +134,21 @@ data class DualConnectedDevice(
     val isThisPhone: Boolean,
     val isMainAudio: Boolean,
     val isPlaying: Boolean
-)
+) {
+    /** Standard MAC byte order (AA:BB:CC:DD:EE:FF -> [AA, BB, CC, DD, EE, FF]), used by 0x0429. */
+    fun macBytesWrittenOrder(): ByteArray? {
+        val parts = mac.split(":")
+        if (parts.size != 6) return null
+        return try {
+            ByteArray(6) { i -> parts[i].toInt(16).toByte() }
+        } catch (_: NumberFormatException) {
+            null
+        }
+    }
+
+    /** Reversed MAC byte order matching 0x8112 list entries, used by 0x040B. */
+    fun macBytesListOrder(): ByteArray? = macBytesWrittenOrder()?.reversedArray()
+}
 
 enum class FitTestResult(val labelPt: String) {
     IDLE("Não testado"),
